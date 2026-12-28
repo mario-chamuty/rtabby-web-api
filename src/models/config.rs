@@ -1,4 +1,4 @@
-use chrono::{NaiveDateTime, Utc};
+use chrono::NaiveDateTime;
 use diesel::sql_types::{Integer, VarChar};
 use diesel::{
     sql_query, AsChangeset, BoolExpressionMethods, ExpressionMethods, Identifiable, Insertable,
@@ -28,6 +28,11 @@ pub struct Config {
 
     pub created_at: NaiveDateTime,
     pub modified_at: NaiveDateTime,
+    pub revision: i32,
+    #[serde(skip)]
+    pub settings_revision: i32,
+    #[serde(skip)]
+    pub flutabby: String,
 }
 
 impl Config {
@@ -38,7 +43,7 @@ impl Config {
         use crate::schema::configs::dsl::*;
 
         Ok(all_configs
-            .select((id, name, created_at, modified_at))
+            .select((id, name, created_at, modified_at, revision))
             .filter(user.eq(user_id))
             .load::<ConfigWithoutUserAndContent>(conn)?)
     }
@@ -94,27 +99,15 @@ impl Config {
             .optional()?)
     }
 
-    pub fn update_user_config_content(
-        conn: &mut DbConnection,
-        config: Config,
-        new_content: &str,
-    ) -> Result<(), DbError> {
-        use crate::schema::configs::dsl::*;
-
-        diesel::update(&config)
-            .set((
-                content.eq(new_content),
-                modified_at.eq(Utc::now().naive_utc()),
-            ))
-            .execute(conn)?;
-
-        Ok(())
-    }
-
-    pub fn delete_config(conn: &mut DbConnection, config: Config) -> Result<(), DbError> {
-        diesel::delete(&config).execute(conn)?;
-
-        Ok(())
+    pub fn delete_config(conn: &mut DbConnection, config: Config) -> Result<bool, DbError> {
+        Ok(diesel::delete(
+            all_configs
+                .find(config.id)
+                .filter(configs::revision.eq(config.revision))
+                .filter(configs::settings_revision.eq(config.settings_revision)),
+        )
+        .execute(conn)?
+            == 1)
     }
 }
 
@@ -130,6 +123,7 @@ pub struct ConfigWithoutUser {
 
     pub created_at: NaiveDateTime,
     pub modified_at: NaiveDateTime,
+    pub revision: i32,
 }
 
 impl From<Config> for ConfigWithoutUser {
@@ -142,6 +136,7 @@ impl From<Config> for ConfigWithoutUser {
 
             created_at: config.created_at,
             modified_at: config.modified_at,
+            revision: config.revision,
         }
     }
 }
@@ -155,6 +150,7 @@ pub struct ConfigWithoutUserAndContent {
 
     pub created_at: NaiveDateTime,
     pub modified_at: NaiveDateTime,
+    pub revision: i32,
 }
 
 impl From<Config> for ConfigWithoutUserAndContent {
@@ -165,6 +161,7 @@ impl From<Config> for ConfigWithoutUserAndContent {
 
             created_at: config.created_at,
             modified_at: config.modified_at,
+            revision: config.revision,
         }
     }
 }

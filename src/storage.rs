@@ -31,6 +31,24 @@ pub enum DbConnection {
 
 pub type DbPool = Pool<ConnectionManager<DbConnection>>;
 
+#[cfg(feature = "sqlite")]
+#[derive(Debug)]
+struct SqliteTimeout;
+
+#[cfg(feature = "sqlite")]
+impl diesel::r2d2::CustomizeConnection<DbConnection, diesel::r2d2::Error> for SqliteTimeout {
+    fn on_acquire(&self, conn: &mut DbConnection) -> Result<(), diesel::r2d2::Error> {
+        use diesel::connection::SimpleConnection;
+        match conn {
+            DbConnection::Sqlite(connection) => connection
+                .batch_execute("PRAGMA busy_timeout = 5000;")
+                .map_err(diesel::r2d2::Error::QueryError),
+            #[cfg(feature = "mysql")]
+            DbConnection::Mysql(_) => Ok(()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Storage {
     url: String,
@@ -70,13 +88,30 @@ impl Storage {
 
         use crate::schema::configs::dsl::*;
 
-        diesel::delete(configs.filter(user.ne_all(app_config.users.keys()))).execute(&mut conn)?;
+        // Disabled accounts still own their data. OAuth accounts are stored
+        // in the database even when this build has no login providers.
+        let mut owners: Vec<String> = app_config.users.keys().cloned().collect();
+        owners.extend(
+            crate::schema::users::table
+                .select(crate::schema::users::token)
+                .load::<String>(&mut conn)?,
+        );
+        owners.extend(
+            crate::models::managed::Account::list(&mut conn)
+                .map_err(error::StorageError::Db)?
+                .iter()
+                .map(|account| crate::models::managed::owner(&account.id)),
+        );
+        diesel::delete(configs.filter(user.ne_all(owners))).execute(&mut conn)?;
 
         Ok(())
     }
 
     pub fn pool(&self) -> Result<DbPool, error::StorageError> {
-        let pool = Pool::new(ConnectionManager::new(self.url().clone()))?;
+        let builder = Pool::builder();
+        #[cfg(feature = "sqlite")]
+        let builder = builder.connection_customizer(Box::new(SqliteTimeout));
+        let pool = builder.build(ConnectionManager::new(self.url().clone()))?;
 
         Ok(pool)
     }
@@ -118,4 +153,18 @@ pub fn establish_connection(url: &str) -> Result<DbConnection, diesel::Connectio
     }
 
     DbConnection::establish(url)
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+pub fn test_pool() -> DbPool {
+    let pool = Pool::builder()
+        .max_size(1)
+        .build(ConnectionManager::<DbConnection>::new(":memory:"))
+        .unwrap();
+    match &mut *pool.get().unwrap() {
+        DbConnection::Sqlite(c) => run_sqlite_migrations(c).unwrap(),
+        #[cfg(feature = "mysql")]
+        DbConnection::Mysql(_) => unreachable!(),
+    }
+    pool
 }

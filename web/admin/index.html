@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rTabby · Administration</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="admin.css">
+  <script src="admin.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <strong class="brand"><img src="icon.svg" width="36" height="36" alt="">rTabby <small>Admin</small></strong>
+    <nav hidden>
+      <button id="configs" aria-pressed="true"><i data-icon="stack"></i>Configurations</button>
+      <button id="users" aria-pressed="false"><i data-icon="users"></i>Users</button>
+    </nav>
+    <button id="logout" hidden>Sign out<i data-icon="logout"></i></button>
+  </div></header>
+  <main class="wrap">
+    <form id="login" class="panel" hidden>
+      <div class="mark"><i data-icon="lock"></i></div>
+      <h1>Server administration</h1>
+      <p>Manage users and recover earlier versions of synced configurations.</p>
+      <label for="key">Administrator token</label>
+      <input id="key" type="password" required autocomplete="off" spellcheck="false" autofocus>
+      <button class="primary">Sign in <i data-icon="arrow"></i></button>
+      <p id="loginError" role="alert"></p>
+    </form>
+    <section id="workspace" hidden>
+      <div class="title">
+        <h1 id="heading">Configurations</h1>
+        <button id="refresh" aria-label="Refresh" title="Refresh"><i data-icon="refresh"></i></button>
+        <button id="create" class="primary"><i data-icon="plus"></i>New user</button>
+      </div>
+      <div id="layout">
+        <section class="panel directory">
+          <div class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search"><span id="count"></span></div>
+          <div id="list"></div>
+        </section>
+        <aside class="panel" id="inspector" aria-label="Version history">
+          <div class="inspect-title"><i data-icon="history"></i><h2>Version history</h2></div>
+          <p id="selected"></p>
+          <div class="switch">
+            <button id="config" aria-pressed="true">Tabby</button>
+            <button id="settings" aria-pressed="false">Flutabby settings</button>
+          </div>
+          <div id="versions" aria-live="polite"></div>
+          <small id="retention"></small>
+        </aside>
+      </div>
+      <footer><span id="version"></span><span>All times shown in your local time zone</span></footer>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="modalTitle">
+    <form id="action">
+      <h2 id="modalTitle"></h2>
+      <p id="description"></p>
+      <label for="name" id="nameLabel">Display name</label>
+      <input id="name" maxlength="100" autocomplete="off" placeholder="Alex Rivera">
+      <div id="credential" hidden>
+        <canvas id="qr" aria-label="Flutabby sync token QR code"></canvas><label for="issued">Sync token</label>
+        <input id="issued" readonly spellcheck="false">
+        <button id="copy" type="button"><i data-icon="copy"></i>Copy token</button>
+      </div>
+      <p id="actionError" role="alert"></p>
+      <div class="actions"><button id="cancel" type="button">Cancel</button><button class="primary" id="confirm">Confirm</button></div>
+    </form>
+  </dialog>
+  <div id="message" role="status" hidden></div>
+</body>
+</html>

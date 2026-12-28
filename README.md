@@ -11,6 +11,10 @@
 
 ![License](https://img.shields.io/github/license/Clem-Fern/rtabby-web-api) 
 
+## Fork features
+
+See [administration and sync history](ADMIN.md) for conditional writes, Flutabby settings, version restores, local accounts, Authentik and SCIM. Build this fork to enable these features. The original installation examples below reference upstream images.
+
 ## About The Project / Disclamer
 
 **This project has been made on educational purpose. It is not a fork of Eugeny/tabby-web and not affiliated to @Eugeny Tabby terminal project. You can't expect any support from there while using this project.**

@@ -10,13 +10,6 @@ RUN if [[ "$FEATURE_FLAGS" == *"mysql-bundle"* ]]; then \
         apk add --no-cache cmake libtirpc-dev ncurses-dev perl ; \
     fi
 
-RUN if [[ "$FEATURE_FLAGS" == *"login"* ]]; then \
-        echo "login enabled"; \
-    else \
-        rm -rf /build/web/*; \
-    fi 
-
-
 RUN cargo build --release --no-default-features --target-dir /build/target/docker $(echo "$FEATURE_FLAGS" | sed 's/|/ /g')
 
 FROM scratch

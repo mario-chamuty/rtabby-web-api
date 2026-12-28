@@ -23,7 +23,7 @@ pub fn create_config_file_if_not_exist(file: &str) -> Result<(), ConfigError> {
         Ok(())
     } else {
         let mut config = File::create(path)?;
-        write!(config, include_str!("../users.exemple.yml"))?;
+        writeln!(config, "users: []")?;
         Err(ConfigError::NoConfig(String::from(file)))
     }
 }
@@ -38,10 +38,7 @@ impl From<AppConfig> for MappedAppConfig {
         let mut users_map: HashMap<String, UserWithoutToken> = HashMap::new();
         for user in config.users {
             if users_map.contains_key(&user.token) {
-                warn!(
-                    "Config : Skipping user {}, which is not unique in the configuration",
-                    &user.token
-                );
+                warn!("Skipping duplicate user token in configuration");
             } else {
                 users_map.insert(user.token.clone(), user.clone().into());
             }

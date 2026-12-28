@@ -15,6 +15,8 @@ mod auth;
 mod models;
 mod routes;
 mod schema;
+#[cfg(all(test, feature = "sqlite"))]
+mod tests;
 
 extern crate serde_yaml;
 
@@ -116,13 +118,29 @@ async fn run_app() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let admin = routes::admin::Admin::from_env()?;
+    let mode = models::managed::UserMode::from_env()?;
+    let scim = routes::scim::Provisioner::from_env(mode)?;
     let pool = storage.pool()?;
     let mut server = HttpServer::new(move || {
         let app = App::new()
+            .app_data(web::Data::new(mode))
             .app_data(web::Data::new(config.clone())) // App Config Data
             .app_data(web::Data::new(pool.clone())) // Database Pool Data
-            .wrap(middleware::Logger::default().log_target(env!("CARGO_PKG_NAME").to_string()))
+            .wrap(
+                middleware::Logger::new("%m %s %D").log_target(env!("CARGO_PKG_NAME").to_string()),
+            )
             .configure(api_v1_config);
+        let app = if let Some(provider) = scim.clone() {
+            app.configure(move |cfg| routes::scim::configure(cfg, provider))
+        } else {
+            app
+        };
+        let app = if let Some(admin) = admin.clone() {
+            app.configure(move |cfg| routes::admin::configure(cfg, admin))
+        } else {
+            app
+        };
 
         #[cfg(feature = "third-party-login")]
         if !providers_config.available_providers.is_empty() {
@@ -165,8 +183,10 @@ async fn run_app() -> Result<(), Box<dyn Error>> {
 fn api_v1_config(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/api")
+            .wrap(middleware::DefaultHeaders::new().add(("Cache-Control", "no-store")))
             .service(
                 web::scope("/1")
+                    .configure(routes::history::settings_config)
                     .configure(routes::user::user_route_config) // USER ROUTE
                     .configure(routes::config::config_route_config),
             )

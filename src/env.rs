@@ -1,6 +1,7 @@
 #[cfg(feature = "dotenv")]
 extern crate dotenvy;
 
+pub const ENV_ADMIN_TOKEN: &str = "ADMIN_TOKEN";
 pub const ENV_CONFIG_FILE: &str = "CONFIG_FILE";
 pub const ENV_BIND_ADDR: &str = "BIND_ADDR";
 pub const ENV_BIND_PORT: &str = "BIND_PORT";
