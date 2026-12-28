@@ -41,6 +41,7 @@ diesel::table! {
         id -> Text,
         name -> Text,
         token_hash -> Text,
+        token_box -> Nullable<Binary>,
         external_id -> Nullable<Text>,
         username -> Nullable<Text>,
         in_group -> Bool,

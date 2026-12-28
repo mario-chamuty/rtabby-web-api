@@ -121,6 +121,9 @@ async fn run_app() -> Result<(), Box<dyn Error>> {
     let admin = routes::admin::Admin::from_env()?;
     let mode = models::managed::UserMode::from_env()?;
     let scim = routes::scim::Provisioner::from_env(mode)?;
+    let qr_key = models::qr::QrKey::from_env()
+        .map_err(|e| e.to_string())?
+        .map(web::Data::new);
     let pool = storage.pool()?;
     let mut server = HttpServer::new(move || {
         let app = App::new()
@@ -131,6 +134,11 @@ async fn run_app() -> Result<(), Box<dyn Error>> {
                 middleware::Logger::new("%m %s %D").log_target(env!("CARGO_PKG_NAME").to_string()),
             )
             .configure(api_v1_config);
+        let app = if let Some(key) = &qr_key {
+            app.app_data(key.clone())
+        } else {
+            app
+        };
         let app = if let Some(provider) = scim.clone() {
             app.configure(move |cfg| routes::scim::configure(cfg, provider))
         } else {

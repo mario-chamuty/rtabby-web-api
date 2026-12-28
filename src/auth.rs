@@ -42,13 +42,19 @@ pub async fn bearer_auth_validator(
         let Some(pool) = req.app_data::<web::Data<DbPool>>().cloned() else {
             return Err((ErrorInternalServerError("Storage unavailable"), req));
         };
+        let key = req
+            .app_data::<web::Data<crate::models::qr::QrKey>>()
+            .cloned();
         let result = web::block(move || -> Result<_, DbError> {
             let mut conn = pool.get()?;
             if let Some(account) = Account::authenticate(&mut conn, &token)? {
-                if (account.username.is_some() && mode == UserMode::Local)
-                    || (account.username.is_none() && mode == UserMode::Directory)
-                {
+                if !mode.allows(account.username.is_some()) {
                     return Ok(None);
+                }
+                if let Some(key) = key {
+                    if account.remember(&mut conn, &key, &token).is_err() {
+                        log::warn!("Unable to store pairing code for an authenticated account");
+                    }
                 }
                 return Ok(Some(Principal {
                     owner: owner(&account.id),

@@ -45,7 +45,16 @@ LDAP deployments can use a directory source in Authentik or a trusted gateway im
 | `hybrid` | Local sources plus SCIM |
 | `directory` | SCIM only |
 
-The console lists account and configuration metadata. Create a local user or rotate an active managed account's token to display a UUID and a locally generated QR code once. Rotation immediately invalidates the previous credential. The view closes after two minutes. The UUID remains valid until revoked. Only a digest is stored for new managed tokens. Transfer the code privately, check the server address in Flutabby and scan from the token field. Suspension blocks local access until resumed. Rotate a compromised credential before further use. Existing YAML and OAuth users stay under their original management.
+The console lists account and configuration metadata. Create a local user or rotate an active managed account's token to display a UUID and a locally generated QR code. Rotation immediately invalidates the previous credential. Suspension blocks local access until resumed. Rotate a compromised credential before further use. Existing YAML and OAuth users stay under their original management.
+
+### Pair another device
+
+Open **Users → Show QR** and confirm in private. In Flutabby check the server address under **Settings → Synchronization → Set up sync**, then tap the QR icon beside Token. This reuses the active token. The view closes after two minutes. The UUID itself remains valid until revoked. Anyone who scans it can act as the user.
+
+* YAML credentials are already present in the loaded users file. They support repeat display without any extra storage when local sync is enabled.
+* For managed and SCIM accounts, configure `QR_KEY_FILE` with the path to a separate file containing exactly 32 random binary bytes. For example, use `umask 077` and `openssl rand -out qr.key 32` once in a new private directory. Mount it read-only, allow only the service identity and trusted operators to read it, and keep a protected backup separate from database dumps. Use the same key on every replica. Do not overwrite it on restart. A missing or malformed configured file stops startup.
+* With this option, new or rotated tokens retain an AES-256-GCM encrypted copy bound to the account, alongside the digest used for authentication. Older hash-only accounts populate the encrypted copy on their next successful authenticated sync request. Refresh Users afterwards. A newly provisioned directory account needs its first token issued by an administrator. Without a configured key, managed tokens are only displayed at issuance.
+* The administrator-only POST endpoint returns QR pixels, which are as sensitive as the token. No QR data is included in user lists. Successful reveals log an actor and account reference. Disabled accounts and users outside the configured source or directory group cannot reveal codes. Directory revocation clears the encrypted copy. Losing the encryption key prevents repeat display of existing encrypted tokens until the key is restored or tokens are rotated. Existing token authentication still uses the digest.
 
 ### Authentik provisioning
 

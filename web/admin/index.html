@@ -59,9 +59,10 @@
       <label for="name" id="nameLabel">Display name</label>
       <input id="name" maxlength="100" autocomplete="off" placeholder="Alex Rivera">
       <div id="credential" hidden>
-        <canvas id="qr" aria-label="Flutabby sync token QR code"></canvas><label for="issued">Sync token</label>
+        <canvas id="qr" aria-label="Flutabby sync token QR code"></canvas>
+        <div id="tokenDetails"><label for="issued">Sync token</label>
         <input id="issued" readonly spellcheck="false">
-        <button id="copy" type="button"><i data-icon="copy"></i>Copy token</button>
+        <button id="copy" type="button"><i data-icon="copy"></i>Copy token</button></div>
       </div>
       <p id="actionError" role="alert"></p>
       <div class="actions"><button id="cancel" type="button">Cancel</button><button class="primary" id="confirm">Confirm</button></div>

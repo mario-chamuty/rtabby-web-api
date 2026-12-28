@@ -260,7 +260,10 @@ async fn save_user(
                     .execute(conn)?;
                 if !active {
                     diesel::update(row)
-                        .set(users::token_hash.eq(revoked()))
+                        .set((
+                            users::token_hash.eq(revoked()),
+                            users::token_box.eq(None::<Vec<u8>>),
+                        ))
                         .execute(conn)?;
                 }
                 id
@@ -339,6 +342,7 @@ async fn disable(pool: web::Data<DbPool>, path: web::Path<String>) -> Result<Htt
         .set((
             users::enabled.eq(false),
             users::in_group.eq(false),
+            users::token_box.eq(None::<Vec<u8>>),
             users::token_hash.eq(revoked()),
         ))
         .execute(&mut conn)?)
@@ -388,7 +392,11 @@ async fn membership(
                 .load::<String>(conn)?;
             for id in removed {
                 diesel::update(users::table.find(id))
-                    .set((users::in_group.eq(false), users::token_hash.eq(revoked())))
+                    .set((
+                        users::in_group.eq(false),
+                        users::token_hash.eq(revoked()),
+                        users::token_box.eq(None::<Vec<u8>>),
+                    ))
                     .execute(conn)?;
             }
             diesel::update(
@@ -493,8 +501,9 @@ mod tests {
             .to_request();
         let result: Value = test::call_and_read_body_json(&app, create_request).await;
         let id = result["id"].as_str().unwrap();
+        let qr = crate::models::qr::QrKey::temporary();
         let mut token = None;
-        assert!(Account::rotate(&mut pool.get().unwrap(), id.into())
+        assert!(Account::rotate(&mut pool.get().unwrap(), id.into(), None)
             .unwrap()
             .is_none());
         for members in [json!([{"value":id}]), json!([]), json!([{"value":id}])] {
@@ -506,12 +515,18 @@ mod tests {
             assert!(test::call_service(&app, group).await.status().is_success());
             let mut conn = pool.get().unwrap();
             if token.is_none() {
-                token = Account::rotate(&mut conn, id.into()).unwrap();
+                token = Account::rotate(&mut conn, id.into(), Some(&qr)).unwrap();
+                assert!(
+                    Account::pairing_token(&mut conn, &qr, id, UserMode::Hybrid).unwrap() == token
+                );
                 assert!(Account::authenticate(&mut conn, token.as_deref().unwrap())
                     .unwrap()
                     .is_some());
             } else {
                 assert!(Account::authenticate(&mut conn, token.as_deref().unwrap())
+                    .unwrap()
+                    .is_none());
+                assert!(Account::pairing_token(&mut conn, &qr, id, UserMode::Hybrid)
                     .unwrap()
                     .is_none());
             }

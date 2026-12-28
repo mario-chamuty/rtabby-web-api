@@ -5,13 +5,15 @@ use crate::{
     models::{
         history::RETENTION,
         managed::{digest, owner, Account, UserMode},
+        qr::QrKey,
         DbError,
     },
     schema::{configs, users},
     storage::DbPool,
 };
 use actix_web::{
-    dev::ServiceRequest, error, get, middleware::DefaultHeaders, post, web, Error, HttpResponse,
+    dev::ServiceRequest, error, get, middleware::DefaultHeaders, post, web, Error, HttpRequest,
+    HttpResponse,
 };
 use actix_web_httpauth::{extractors::bearer::BearerAuth, middleware::HttpAuthentication};
 use diesel::prelude::*;
@@ -111,7 +113,7 @@ async fn validate(
     }
 }
 
-fn issue(token: String) -> Result<serde_json::Value, Error> {
+fn pixels(token: &str) -> Result<Vec<bool>, Error> {
     // Encode the UUID locally. No callback URL, server credentials or external QR service.
     let qr = qrcode::QrCode::new(token.as_bytes())
         .map_err(|_| error::ErrorInternalServerError("QR encoding failed"))?;
@@ -120,7 +122,62 @@ fn issue(token: String) -> Result<serde_json::Value, Error> {
         .iter()
         .map(|color| *color == qrcode::Color::Dark)
         .collect();
-    Ok(json!({"token":token,"qr":pixels}))
+    Ok(pixels)
+}
+
+fn issue(token: String, reusable: bool) -> Result<serde_json::Value, Error> {
+    Ok(json!({"token":token,"qr":pixels(&token)?,"reusable":reusable}))
+}
+
+// A domain-separated reference keeps the original credential out of URLs,
+// logs and list responses, even when two users have the same display name.
+fn yaml_ref(token: &str) -> String {
+    format!("yaml-{}", digest(&format!("rtabby-yaml:{token}")))
+}
+
+#[post("/users/{id}/qr")]
+async fn show_qr(
+    req: HttpRequest,
+    pool: web::Data<DbPool>,
+    config: web::Data<MappedAppConfig>,
+    mode: web::Data<UserMode>,
+    key: Option<web::Data<QrKey>>,
+    path: web::Path<String>,
+) -> Result<HttpResponse, Error> {
+    let id = path.into_inner();
+    let token = if id.starts_with("yaml-") {
+        if **mode == UserMode::Directory {
+            return Err(error::ErrorForbidden("Directory only"));
+        }
+        config
+            .users
+            .keys()
+            .find(|token| yaml_ref(token) == id)
+            .cloned()
+    } else {
+        let Some(key) = key else {
+            return Err(error::ErrorNotFound("QR unavailable"));
+        };
+        let account = id.clone();
+        web::block(move || -> Result<_, DbError> {
+            let mut conn = pool.get()?;
+            Account::pairing_token(&mut conn, &key, &account, **mode)
+        })
+        .await?
+        .map_err(storage_error)?
+    }
+    .ok_or_else(|| error::ErrorNotFound("QR unavailable"))?;
+    let qr = pixels(&token)?;
+    let admin = match req.app_data::<web::Data<Admin>>().map(web::Data::get_ref) {
+        Some(Admin::Proxy { .. }) => req
+            .headers()
+            .get("x-authentik-username")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("proxy"),
+        _ => "local",
+    };
+    log::info!("Pairing QR displayed by {:?} for account {:?}", admin, id);
+    Ok(HttpResponse::Ok().json(json!({"qr":qr})))
 }
 
 #[get("/overview")]
@@ -128,21 +185,25 @@ async fn overview(
     pool: web::Data<DbPool>,
     config: web::Data<MappedAppConfig>,
     mode: web::Data<UserMode>,
+    key: Option<web::Data<QrKey>>,
 ) -> Result<HttpResponse, Error> {
     let data = web::block(move || -> Result<_, DbError> {
         let mut conn = pool.get()?;
         // Never serialize the map keys. Legacy owners are bearer tokens.
         let mut directory = HashMap::new();
         for (key, user) in &config.users {
-            directory.insert(key.clone(), json!({"name":user.name, "source":"YAML"}));
+            let qr=(**mode!=UserMode::Directory).then(||yaml_ref(key));
+            directory.insert(key.clone(), json!({"name":user.name, "source":"YAML","qrRef":qr}));
         }
         for (key, name, platform) in users::table.select((users::token, users::name, users::platform))
             .load::<(String,String,String)>(&mut conn)? {
             directory.insert(key, json!({"name":name, "source":platform}));
         }
         for account in Account::list(&mut conn)? {
+            let eligible=key.is_some() && account.enabled && mode.allows(account.username.is_some());
+            let qr=(eligible && account.has_box).then_some(&account.id);
             directory.insert(owner(&account.id), json!({"name":account.name, "source":if account.username.is_some() {"Directory"} else {"Managed"}, "username":account.username,
-                "id":account.id, "enabled":account.enabled}));
+                "id":account.id, "enabled":account.enabled,"qrRef":qr,"qrPending":eligible && !account.has_box}));
         }
         let rows = configs::table.select((configs::id, configs::name, configs::user, configs::revision,
             configs::settings_revision, configs::modified_at))
@@ -176,6 +237,7 @@ async fn create(
     mode: web::Data<UserMode>,
     pool: web::Data<DbPool>,
     input: web::Json<NewAccount>,
+    key: Option<web::Data<QrKey>>,
 ) -> Result<HttpResponse, Error> {
     if **mode == UserMode::Directory {
         return Err(error::ErrorForbidden("Directory only"));
@@ -184,25 +246,35 @@ async fn create(
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(error::ErrorBadRequest("Enter a name of 1–100 characters"));
     }
+    let reusable = key.is_some();
     let token = web::block(move || {
         let mut conn = pool.get()?;
-        Account::create(&mut conn, name)
+        Account::create(&mut conn, name, key.as_ref().map(web::Data::get_ref))
     })
     .await?
     .map_err(storage_error)?;
-    Ok(HttpResponse::Created().json(issue(token)?))
+    Ok(HttpResponse::Created().json(issue(token, reusable)?))
 }
 
 #[post("/users/{id}/rotate")]
-async fn rotate(pool: web::Data<DbPool>, path: web::Path<String>) -> Result<HttpResponse, Error> {
+async fn rotate(
+    pool: web::Data<DbPool>,
+    path: web::Path<String>,
+    key: Option<web::Data<QrKey>>,
+) -> Result<HttpResponse, Error> {
+    let reusable = key.is_some();
     let token = web::block(move || {
         let mut conn = pool.get()?;
-        Account::rotate(&mut conn, path.into_inner())
+        Account::rotate(
+            &mut conn,
+            path.into_inner(),
+            key.as_ref().map(web::Data::get_ref),
+        )
     })
     .await?
     .map_err(storage_error)?
     .ok_or_else(|| error::ErrorNotFound("Unknown account"))?;
-    Ok(HttpResponse::Ok().json(issue(token)?))
+    Ok(HttpResponse::Ok().json(issue(token, reusable)?))
 }
 
 #[derive(Deserialize)]
@@ -245,6 +317,6 @@ pub fn configure(cfg: &mut web::ServiceConfig, admin: Admin) {
         .service(web::scope("/api")
             .app_data(web::Data::new(admin))
             .wrap(HttpAuthentication::with_fn(validate))
-            .service(overview).service(create).service(rotate).service(access)
+            .service(overview).service(show_qr).service(create).service(rotate).service(access)
             .configure(admin_config)));
 }

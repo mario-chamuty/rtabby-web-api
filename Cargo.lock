@@ -2215,6 +2215,7 @@ dependencies = [
  "actix-session",
  "actix-web",
  "actix-web-httpauth",
+ "aes-gcm",
  "chrono",
  "diesel",
  "diesel_migrations",

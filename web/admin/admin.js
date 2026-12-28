@@ -99,6 +99,7 @@ async function api(url, data, etag) {
     $("loginError").textContent = "Check your administrator token.";
     throw Error("Sign in again.");
   }
+  if (response.status === 404 && url.endsWith("/qr")) throw Error("QR unavailable. Refresh Users and check the account status.");
   if (response.status === 412) throw Error("A newer revision exists. Cancel and refresh before restoring.");
   if (!response.ok) throw Error("The server could not complete this request (" + response.status + ").");
   return response.status === 204 ? null : response.json();
@@ -137,6 +138,9 @@ function userRow(user) {
   const row = node("div", "entry account");
   row.append(node("span", "mark", user.name.slice(0, 1).toUpperCase()),
     info(user.name, (user.username ? user.username + " · " : "") + user.source + " · " + user.configs + (user.configs === 1 ? " configuration" : " configurations")));
+  if (user.qrPending) {
+    row.querySelector(".info").append(node("small", "", "QR unavailable. Sync once with an existing token, then refresh. For a new directory user, issue a token first."));
+  }
   if (user.id) {
     const path = "users/" + user.id;
     const label = user.enabled ? "Suspend" : "Enable";
@@ -148,6 +152,13 @@ function userRow(user) {
       button(label, () => promptAction(label, label + " sync access for " + user.name + "? Their configurations and backups will be kept.",
         () => api(path + "/access", {enabled: !user.enabled}))));
   } else row.append(node("span", "badge", "External"));
+  if (user.qrRef) {
+    const show = button("Show QR", () => promptAction("Show QR",
+      "Anyone who scans this code can sync as " + user.name + ". Only show it in private. Existing devices will stay connected.",
+      () => api("users/" + user.qrRef + "/qr", {})));
+    show.className = "show-qr";
+    row.querySelector(".badge").after(show);
+  }
   return row;
 }
 
@@ -265,11 +276,12 @@ $("action").onsubmit = async event => {
     const result = await action();
     if (previous !== session) return;
     action = null;
-    if (result?.token) {
+    if (result?.qr) {
       $("name").required = false;
       $("name").hidden = $("nameLabel").hidden = $("cancel").hidden = true;
       $("credential").hidden = false;
-      $("issued").value = result.token;
+      $("tokenDetails").hidden = !result.token;
+      $("issued").value = result.token || "";
       const canvas = $("qr");
       const size = Math.sqrt(result.qr.length);
       const scale = 8;
@@ -281,8 +293,9 @@ $("action").onsubmit = async event => {
       result.qr.forEach((dark, i) => {
         if (dark) ctx.fillRect((4 + i % size) * scale, (4 + Math.floor(i / size)) * scale, scale, scale);
       });
-      $("modalTitle").textContent = "Sync token ready";
-      $("description").textContent = "Scan in Flutabby under Settings → Synchronization, or save the token now. This view closes in 2 minutes. The token cannot be shown again.";
+      $("modalTitle").textContent = result.token ? "Sync token ready" : "Pair another device";
+      $("description").textContent = "In Flutabby, open Settings → Synchronization → Set up sync and tap the QR icon beside Token. This view closes in 2 minutes." +
+        (result.token && !result.reusable ? " Save the token now. It cannot be shown again." : " You can show the QR code again from Users.");
       $("confirm").textContent = "Done";
       credentialTimeout = setTimeout(() => $("modal").close(), 120000);
       $("actionError").textContent = "";
@@ -290,7 +303,7 @@ $("action").onsubmit = async event => {
       $("modal").close();
       toast("Changes saved");
     }
-    await refresh();
+    if (!result?.qr || result.token) await refresh();
   } catch (error) {
     if (previous === session) $("actionError").textContent = error.message;
   } finally { loading = $("confirm").disabled = $("cancel").disabled = false; }
